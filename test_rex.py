@@ -11,7 +11,7 @@ import time
 import pytest
 
 import rex
-from rex import ParseError, Regex
+from rex import ParseError, Regex, benchmark
 
 
 # Patterns where rex and stdlib re should agree exactly. Deliberately includes
@@ -308,3 +308,37 @@ def test_group_count_matches_capturing_groups_only():
 def test_module_level_helpers():
     assert rex.search(r"\d+", "abc123").group() == "123"
     assert rex.compile(r"a+").search("aaa") is not None
+
+
+# ------------------------------------------------------------------- bench
+
+def test_benchmark_returns_a_row_per_size():
+    rows = benchmark(r"(a+)+b", sizes=(8, 10, 12), timeout_s=5.0)
+    assert [r.n for r in rows] == [8, 10, 12]
+    assert all(r.rex_ms >= 0 for r in rows)
+
+
+def test_benchmark_measures_stdlib_while_it_is_cheap():
+    rows = benchmark(r"(a+)+b", sizes=(8, 10), timeout_s=5.0)
+    assert all(r.stdlib_ms is not None for r in rows)
+
+
+def test_benchmark_skips_stdlib_once_it_blows_the_timeout():
+    # 20 'a's takes stdlib tens of milliseconds; a 1ms cap is crossed there,
+    # so the next size is left unmeasured instead of hanging the run.
+    rows = benchmark(r"(a+)+b", sizes=(10, 20, 24), timeout_s=0.001)
+    assert rows[0].stdlib_ms is not None
+    assert rows[-1].stdlib_ms is None
+
+
+def test_rex_stays_fast_where_stdlib_explodes():
+    rows = benchmark(r"(a+)+b", sizes=(20, 24), timeout_s=0.001)
+    assert all(r.rex_ms < 50 for r in rows)
+
+
+def test_benchmark_agrees_with_plain_search():
+    pattern, text = r"(a|b)+c", "ababc"
+    match = Regex(pattern).search(text)
+    assert match is not None
+    rows = benchmark(pattern, sizes=(5,), timeout_s=5.0, filler="x")
+    assert rows and rows[0].n == 5

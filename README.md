@@ -23,6 +23,23 @@ $ python3 rex.py --demo
 
 The stdlib column roughly doubles per step. This one does not.
 
+Any pattern, not just the demo one, can be put through the same comparison —
+useful when the pattern you actually care about is the one in your own input
+handling:
+
+```
+$ python3 rex.py --bench '(a+)+b' --sizes 10,20,24
+
+      n      stdlib re          rex
+  ---------------------------------
+     10          0.0ms      0.04ms
+     20         44.9ms      0.07ms
+     24        742.3ms      0.11ms
+```
+
+Stdlib is abandoned once a single measurement passes a second, and the later
+sizes are reported as skipped rather than left to hang the run.
+
 ## How
 
 Patterns compile to a small instruction set — `CHAR`, `CLASS`, `SPLIT`, `JMP`,
@@ -79,4 +96,4 @@ automaton, which is the trade that buys the linear time. Named groups,
 possessive quantifiers, and Unicode property classes are simply unimplemented,
 and are rejected rather than silently misread.
 
-Stdlib only. Tests: `python3 -m pytest test_rex.py` (118 tests)
+Stdlib only. Tests: `python3 -m pytest test_rex.py` (123 tests)

@@ -709,9 +709,48 @@ def search(pattern: str, text: str) -> Match | None:
     return Regex(pattern).search(text)
 
 
-def _demo() -> None:
+@dataclass
+class BenchRow:
+    """One input length: how long each engine took. None means not measured."""
+
+    n: int
+    stdlib_ms: float | None
+    rex_ms: float
+
+
+def benchmark(pattern: str, sizes: tuple[int, ...] = (10, 16, 20, 24, 28),
+              timeout_s: float = 1.0, filler: str = "a") -> list[BenchRow]:
+    """Time rex against stdlib re as the input grows.
+
+    Stdlib is abandoned once one measurement exceeds `timeout_s`, and every
+    later size is left unmeasured rather than blocking the run. rex is timed at
+    every size regardless, which is the point being made.
+    """
     import re as stdlib_re
 
+    compiled_rex = Regex(pattern)
+    compiled_re = stdlib_re.compile(pattern)
+    rows: list[BenchRow] = []
+    given_up = False
+
+    for n in sizes:
+        text = filler * n
+        stdlib_ms: float | None = None
+        if not given_up:
+            t0 = time.perf_counter()
+            compiled_re.search(text)
+            stdlib_ms = (time.perf_counter() - t0) * 1000
+            if stdlib_ms > timeout_s * 1000:
+                given_up = True
+
+        t0 = time.perf_counter()
+        compiled_rex.search(text)
+        rows.append(BenchRow(n, stdlib_ms, (time.perf_counter() - t0) * 1000))
+
+    return rows
+
+
+def _demo() -> None:
     print("\n  Instruction listing for (a|b)*c\n")
     print(Regex("(a|b)*c").dump())
 
@@ -720,31 +759,26 @@ def _demo() -> None:
     print(f"  {'n':>4} {'stdlib re':>14} {'rex':>12}")
     print("  " + "-" * 32)
 
-    pattern = r"(a+)+b"
-    compiled_rex = Regex(pattern)
-    compiled_re = stdlib_re.compile(pattern)
-    give_up = False
-
-    for n in (10, 16, 20, 24, 28):
-        text = "a" * n
-
-        if give_up:
-            stdlib_result = "     (skipped)"
-        else:
-            t0 = time.perf_counter()
-            compiled_re.search(text)
-            elapsed = time.perf_counter() - t0
-            stdlib_result = f"{elapsed * 1000:>11.1f}ms"
-            if elapsed > 1.0:
-                give_up = True
-
-        t0 = time.perf_counter()
-        compiled_rex.search(text)
-        rex_elapsed = time.perf_counter() - t0
-
-        print(f"  {n:>4} {stdlib_result:>14} {rex_elapsed * 1000:>9.2f}ms")
+    for row in benchmark(r"(a+)+b"):
+        stdlib_result = "     (skipped)" if row.stdlib_ms is None else f"{row.stdlib_ms:>11.1f}ms"
+        print(f"  {row.n:>4} {stdlib_result:>14} {row.rex_ms:>9.2f}ms")
 
     print("\n  The stdlib column roughly doubles per step. This one does not.\n")
+
+
+def _bench(pattern: str, sizes: str) -> None:
+    try:
+        lengths = tuple(int(s) for s in sizes.split(",") if s.strip())
+    except ValueError:
+        raise SystemExit(f"--sizes must be comma-separated integers, got {sizes!r}")
+
+    print(f"\n  {pattern!r} against a string of 'a' with no match\n")
+    print(f"  {'n':>5} {'stdlib re':>14} {'rex':>12}")
+    print("  " + "-" * 33)
+    for row in benchmark(pattern, lengths):
+        stdlib_result = "     (skipped)" if row.stdlib_ms is None else f"{row.stdlib_ms:>11.1f}ms"
+        print(f"  {row.n:>5} {stdlib_result:>14} {row.rex_ms:>9.2f}ms")
+    print()
 
 
 def main() -> None:
@@ -754,7 +788,17 @@ def main() -> None:
     ap.add_argument("--dump", action="store_true", help="show the compiled program")
     ap.add_argument("--findall", action="store_true")
     ap.add_argument("--demo", action="store_true")
+    ap.add_argument("--bench", action="store_true",
+                    help="time the pattern against stdlib re as the input grows")
+    ap.add_argument("--sizes", default="10,16,20,24,28",
+                    help="input lengths for --bench, comma-separated")
     args = ap.parse_args()
+
+    if args.bench:
+        if not args.pattern:
+            raise SystemExit("--bench needs a pattern")
+        _bench(args.pattern, args.sizes)
+        return
 
     if args.demo or not args.pattern:
         _demo()
